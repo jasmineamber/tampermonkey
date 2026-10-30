@@ -2,7 +2,7 @@
 // @name               x1080x-preview
 // @license MIT
 // @namespace    https://greasyfork.org/zh-CN/scripts/439204-x1080x-preview
-// @version            9.6
+// @version            9.7
 // @description    显示影片预览图和预览影片
 // @author             jasmine
 // @match               https://x999x.me/
@@ -1060,22 +1060,24 @@
     let reconcileTimer;
     let hydrationTimer;
     let initialHydrationReady = false;
+    const INITIAL_HYDRATION_DELAY = 120;
 
-    function waitForInitialHydration() {
-        clearTimeout(hydrationTimer);
+    function scheduleInitialHydration() {
+        if (initialHydrationReady || hydrationTimer) {
+            return;
+        }
         hydrationTimer = setTimeout(() => {
-            if (document.readyState !== "complete") {
-                return;
-            }
+            hydrationTimer = null;
+            if (document.readyState !== "complete") return;
             initialHydrationReady = true;
             reconcileResourcePage();
-        }, 1500);
+        }, INITIAL_HYDRATION_DELAY);
     }
 
     function scheduleResourceReconcile() {
         if (!initialHydrationReady) {
             if (document.readyState === "complete") {
-                waitForInitialHydration();
+                scheduleInitialHydration();
             }
             return;
         }
@@ -1087,8 +1089,8 @@
     resourceObserver.observe(document.documentElement, {childList: true, subtree: true});
     window.addEventListener("popstate", scheduleResourceReconcile);
     window.addEventListener("pageshow", scheduleResourceReconcile);
-    window.addEventListener("load", scheduleResourceReconcile, {once: true});
+    window.addEventListener("load", scheduleInitialHydration, {once: true});
     if (document.readyState === "complete") {
-        waitForInitialHydration();
+        scheduleInitialHydration();
     }
 })();
