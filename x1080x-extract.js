@@ -2,7 +2,7 @@
 // @name               x1080x-extract
 // @license            MIT
 // @namespace          https://openuserjs.org/users/jasmineamber
-// @version            4.0.9
+// @version            4.2.0
 // @description        提取新版资源页压缩包下载链接
 // @updateURL          https://openuserjs.org/meta/jasmineamber/x1080x-extract.meta.js
 // @downloadURL        https://openuserjs.org/install/jasmineamber/x1080x-extract.user.js
@@ -672,25 +672,61 @@
         return text.replace(/^\uFEFF/gm, '').replace(/^\u00BB\u00BF/gm, '');
     }
 
+    function appendBaiduPassword(link, password) {
+        if (!/^[A-Za-z0-9]{4}$/.test(password)) {
+            return link;
+        }
+        try {
+            const url = new URL(link);
+            if (url.hostname.toLowerCase() !== 'pan.baidu.com' || !url.pathname.startsWith('/s/')) {
+                return link;
+            }
+            url.searchParams.set('pwd', password);
+            return url.href;
+        } catch (error) {
+            return link;
+        }
+    }
+
+    function normalizeBaiduLink(match) {
+        const linkMatch = match.match(/https?:\/\/pan\.baidu\.com\/s\/[\w-]+(?:\?[^\s]*)?/i);
+        if (!linkMatch) {
+            return match;
+        }
+        const passwordMatch = match.match(
+            /[ \t]+(?:密码|密碼|提取码|提取碼)[：:]\s*([A-Za-z0-9]{4})/,
+        );
+        return appendBaiduPassword(linkMatch[0], passwordMatch?.[1]);
+    }
+
+    function extractArchivePassword(name) {
+        const match = name.match(/提取[码碼][^:：\r\n]*[:：]\s*([A-Za-z0-9]{4})/);
+        return match?.[1] || '';
+    }
+
     function extractLinks(texts) {
         const patterns = [
-            /^(?!.*(?:8K))ed2k:\/\/.*mp4.*/gm,
-            /^ed2k:\/\/.*8K.*mp4.*/gm,
-            /^ed2k:\/\/.*\.rar.*/gm,
-            /^hhd800\.com@.*/gm,
-            /http:\/\/(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?).*/gm,
-            /https:\/\/pan\.baidu\.com\/s\/\w+|密码：\w{4}$/gm,
-            /https:\/\/1fichier\.com\/\?\w+/gm,
+            {pattern: /^(?!.*(?:8K))ed2k:\/\/.*mp4.*/gm},
+            {pattern: /^ed2k:\/\/.*8K.*mp4.*/gm},
+            {pattern: /^ed2k:\/\/.*\.rar.*/gm},
+            {pattern: /^hhd800\.com@.*/gm},
+            {pattern: /http:\/\/(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?).*/gm},
+            {pattern: /thunder:\/\/[A-Za-z0-9+/=]+/g},
+            {pattern: /https:\/\/1fichier\.com\/\?\w+/g},
+            {
+                pattern: /https?:\/\/pan\.baidu\.com\/s\/[\w-]+(?:\?[^\s]*)?(?:[ \t]+(?:密码|密碼|提取码|提取碼)[：:]\s*[A-Za-z0-9]{4})?/gi,
+                normalize: normalizeBaiduLink,
+            },
         ];
         const groups = patterns.map(() => new Set());
 
         for (const originalText of texts) {
             const text = cleanText(originalText);
-            patterns.forEach((pattern, index) => {
+            patterns.forEach(({pattern, normalize}, index) => {
                 const matches = text.match(pattern);
                 if (matches) {
                     for (const match of matches) {
-                        groups[index].add(match);
+                        groups[index].add(normalize ? normalize(match) : match);
                     }
                 }
             });
@@ -921,7 +957,8 @@
                 try {
                     const data = await zip.readEntry(entry);
                     const type = /\.png$/i.test(entry.name) ? 'image/png' : 'image/jpeg';
-                    qrLinks.push(await decodeQrLink(new Blob([data], {type})));
+                    const qrLink = await decodeQrLink(new Blob([data], {type}));
+                    qrLinks.push(appendBaiduPassword(qrLink, extractArchivePassword(entry.name)));
                 } catch (error) {
                     // 普通图片不是二维码时忽略
                 }
@@ -951,13 +988,16 @@
                 try {
                     const imageBlob = new Blob([unrar.decompress(file.name)]);
                     let qrLink = await decodeQrLink(imageBlob);
-                    try {
-                        const password = await getRarPassword(blobData);
-                        if (password) {
-                            qrLink = `${qrLink}?pwd=${encodeURIComponent(password)}`;
+                    const fileNamePassword = extractArchivePassword(file.name);
+                    if (fileNamePassword) {
+                        qrLink = appendBaiduPassword(qrLink, fileNamePassword);
+                    } else {
+                        try {
+                            const password = await getRarPassword(blobData);
+                            qrLink = appendBaiduPassword(qrLink, password);
+                        } catch (error) {
+                            // 解压服务不可用时仍保留二维码中的原始链接
                         }
-                    } catch (error) {
-                        // 解压服务不可用时仍保留二维码中的原始链接
                     }
                     qrLinks.push(qrLink);
                 } catch (error) {
@@ -1154,10 +1194,45 @@
         });
     }
 
-    async function copyToClipboard(textElement, rowElement) {
+    let copyToast = null;
+    let copyToastTimer = null;
+
+    function hideCopyToast() {
+        clearTimeout(copyToastTimer);
+        copyToastTimer = null;
+        copyToast?.remove();
+        copyToast = null;
+    }
+
+    function showCopyToast(text) {
+        if (!copyToast || !copyToast.isConnected) {
+            copyToast = add_element('div', {
+                class: 'x1080x-copy-toast',
+                role: 'status',
+                'aria-live': 'polite',
+                'aria-atomic': 'true',
+            });
+            const title = add_element('strong', {class: 'x1080x-copy-toast-title'});
+            const link = add_element('span', {class: 'x1080x-copy-toast-link'});
+            title.textContent = '复制成功';
+            copyToast.append(title, link);
+            document.body.appendChild(copyToast);
+        }
+
+        copyToast.querySelector('.x1080x-copy-toast-link').textContent = text;
+        copyToast.classList.remove('is-visible');
+        void copyToast.offsetWidth;
+        copyToast.classList.add('is-visible');
+        clearTimeout(copyToastTimer);
+        copyToastTimer = setTimeout(hideCopyToast, 3000);
+    }
+
+    async function copyToClipboard(textElement, rowElement, {showToast = false} = {}) {
         const text = textElement.textContent.replace(/\n$/, '');
+        let copied = false;
         try {
             await navigator.clipboard.writeText(text);
+            copied = true;
         } catch (error) {
             const textarea = add_element('textarea');
             textarea.value = text;
@@ -1165,13 +1240,26 @@
             textarea.style.opacity = '0';
             document.body.appendChild(textarea);
             textarea.select();
-            document.execCommand('copy');
-            textarea.remove();
+            try {
+                copied = document.execCommand('copy');
+            } catch (fallbackError) {
+                copied = false;
+            } finally {
+                textarea.remove();
+            }
         }
         rowElement.classList.add('flashBG');
         setTimeout(function () {
             rowElement.classList.remove('flashBG');
         }, 1000);
+        if (showToast) {
+            if (copied) {
+                showCopyToast(text);
+            } else {
+                hideCopyToast();
+            }
+        }
+        return copied;
     }
 
     async function runExtraction(state) {
@@ -1501,6 +1589,52 @@
             animation: x1080x-extract-flash .85s ease-out;
         }
 
+        .x1080x-copy-toast {
+            position: fixed;
+            left: 50%;
+            bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+            z-index: 10000;
+            box-sizing: border-box;
+            width: min(560px, calc(100vw - 32px));
+            padding: 12px 14px;
+            color: var(--color-ink, #1f2937);
+            background: var(--color-card, #fff);
+            border: 1px solid var(--color-line, #e4e7ec);
+            border-radius: var(--radius-card, 12px);
+            box-shadow: 0 12px 36px rgba(15, 23, 42, .18);
+            font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+            opacity: 0;
+            pointer-events: none;
+            transform: translate(-50%, 10px);
+        }
+
+        .x1080x-copy-toast.is-visible {
+            animation: x1080x-copy-toast-life 3s ease-out both;
+        }
+
+        .x1080x-copy-toast-title {
+            display: block;
+            color: var(--color-ok, #198754);
+            font-size: var(--text-meta, 13px);
+            font-weight: var(--font-weight-semibold, 600);
+            line-height: 1.5;
+        }
+
+        .x1080x-copy-toast-link {
+            display: -webkit-box;
+            margin-top: 4px;
+            max-height: 4.8em;
+            overflow: hidden;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+            white-space: pre-line;
+            font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+            font-size: var(--text-small, 12px);
+            line-height: 1.6;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 3;
+        }
+
         @keyframes x1080x-extract-spin {
             to {
                 transform: rotate(360deg);
@@ -1518,6 +1652,30 @@
             }
         }
 
+        @keyframes x1080x-copy-toast-life {
+            0% {
+                opacity: 0;
+                transform: translate(-50%, 10px);
+            }
+            12%,
+            86% {
+                opacity: 1;
+                transform: translate(-50%, 0);
+            }
+            100% {
+                opacity: 0;
+                transform: translate(-50%, 6px);
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .x1080x-copy-toast.is-visible {
+                animation: none;
+                opacity: 1;
+                transform: translateX(-50%);
+            }
+        }
+
         @media (max-width: 480px) {
             .link_copy {
                 align-items: flex-start;
@@ -1530,6 +1688,11 @@
                 height: 34px;
                 padding: 0 10px;
             }
+
+            .x1080x-copy-toast {
+                bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+                width: calc(100vw - 24px);
+            }
         }
     `);
 
@@ -1539,17 +1702,21 @@
         if (!state) {
             return;
         }
-        let icons = state.output.querySelectorAll('.link_copy .icon');
-        if (!icons.length) {
+        let rows = state.output.querySelectorAll('.link_copy');
+        if (!rows.length) {
             await runExtraction(state);
-            icons = state.output.querySelectorAll('.link_copy .icon');
+            rows = state.output.querySelectorAll('.link_copy');
         }
-        if (!icons.length) {
+        if (!rows.length) {
             return;
         }
         const requestedIndex = Number(handler.key.replace('alt+', '')) - 1;
-        const icon = icons[Math.min(requestedIndex, icons.length - 1)];
-        icon?.click();
+        const row = rows[Math.min(requestedIndex, rows.length - 1)];
+        const text = row.querySelector('.txt');
+        if (!text) {
+            return;
+        }
+        await copyToClipboard(text, row, {showToast: true});
     });
 
     const observer = new MutationObserver(scheduleReconcile);
