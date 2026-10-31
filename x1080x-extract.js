@@ -2,7 +2,7 @@
 // @name               x1080x-extract
 // @license            MIT
 // @namespace          https://openuserjs.org/users/jasmineamber
-// @version            4.2.0
+// @version            4.3.1
 // @description        提取新版资源页压缩包下载链接
 // @updateURL          https://openuserjs.org/meta/jasmineamber/x1080x-extract.meta.js
 // @downloadURL        https://openuserjs.org/install/jasmineamber/x1080x-extract.user.js
@@ -15,9 +15,8 @@
 // @match              *://1080xin.com/*
 // @match              *://*.1080xin.com/*
 // @icon               https://www.google.com/s2/favicons?domain=www.x999x.me
-// @require            https://unpkg.com/hotkeys-js@3.8.7/dist/hotkeys.min.js
-// @require            https://gitee.com/jasmineamber/tampermonkey/raw/master/qrcode.js
-// @require            https://gitee.com/jasmineamber/tampermonkey/raw/master/unrar.min.js
+// @require            https://cdn.jsdelivr.net/npm/hotkeys-js@3.8.7/dist/hotkeys.min.js
+// @require            https://cdn.jsdelivr.net/gh/jasmineamber/tampermonkey@2e393ffe5198a5aa0d3f9fd901e3bc14866f725d/js/unrar.min.js
 // @grant              GM_xmlhttpRequest
 // @grant              GM_notification
 // @grant              GM_download
@@ -48,6 +47,8 @@
     const ZIP_IMAGE_RE = /\.(?:png|jpe?g)$/i;
     const MAX_TEXT_BYTES = 5 * 1024 * 1024;
     const MAX_ZIP_FILES = 200;
+    const QRCODE_MODULE_URL = 'https://cdn.jsdelivr.net/npm/@nuintun/qrcode@3.3.0/+esm';
+    const QRCODE_LOAD_ERROR = '二维码组件加载失败，请检查网络后重试';
 
     const ERROR_MESSAGES = {
         attachment_reference_invalid: '附件引用已失效，请刷新页面后重试。',
@@ -608,12 +609,22 @@
         });
     }
 
-    async function decodeQrLink(blob) {
-        if (typeof QRCode === 'undefined' || !QRCode.Decoder) {
-            throw new Error('二维码组件未加载');
+    let qrCodeModulePromise = null;
+
+    function loadQrCodeModule() {
+        if (!qrCodeModulePromise) {
+            qrCodeModulePromise = import(QRCODE_MODULE_URL).catch((error) => {
+                qrCodeModulePromise = null;
+                throw new Error(QRCODE_LOAD_ERROR, {cause: error});
+            });
         }
+        return qrCodeModulePromise;
+    }
+
+    async function decodeQrLink(blob) {
+        const {Decoder} = await loadQrCodeModule();
         const imageData = await BlobToImageData(blob);
-        const result = new QRCode.Decoder()
+        const result = new Decoder()
             .setOptions({canOverwriteImage: false})
             .decode(imageData.data, imageData.width, imageData.height);
         const link = result?.data?.trim();
@@ -939,6 +950,7 @@
 
         const texts = [];
         const qrLinks = [];
+        let qrModuleError = null;
         for (const entry of zip.entries) {
             if (entry.isDirectory) {
                 continue;
@@ -953,7 +965,7 @@
                 }
                 texts.push(bytesToText(data));
             }
-            if (menu_value('menu_qr') && ZIP_IMAGE_RE.test(entry.name)) {
+            if (menu_value('menu_qr') && !qrModuleError && ZIP_IMAGE_RE.test(entry.name)) {
                 try {
                     const data = await zip.readEntry(entry);
                     const type = /\.png$/i.test(entry.name) ? 'image/png' : 'image/jpeg';
@@ -961,10 +973,17 @@
                     qrLinks.push(appendBaiduPassword(qrLink, extractArchivePassword(entry.name)));
                 } catch (error) {
                     // 普通图片不是二维码时忽略
+                    if (error instanceof Error && error.message === QRCODE_LOAD_ERROR) {
+                        qrModuleError = error;
+                    }
                 }
             }
         }
-        return appendQrGroups(extractLinks(texts), qrLinks);
+        const groups = appendQrGroups(extractLinks(texts), qrLinks);
+        if (!groups.length && qrModuleError) {
+            throw qrModuleError;
+        }
+        return groups;
     }
 
     async function parseRarAttachment(blobData) {
@@ -975,16 +994,17 @@
         const files = unrar.getEntries();
         const texts = [];
         const qrLinks = [];
+        let qrModuleError = null;
 
         for (const file of files) {
             if (file.unpackSize > MAX_TEXT_BYTES) {
                 continue;
             }
-            if (file.name.endsWith('.txt')) {
+            if (file.name.toLowerCase().endsWith('.txt')) {
                 const data = unrar.decompress(file.name);
                 texts.push(await new Blob([data]).text());
             }
-            if (menu_value('menu_qr') && file.name.endsWith('.png')) {
+            if (menu_value('menu_qr') && !qrModuleError && file.name.toLowerCase().endsWith('.png')) {
                 try {
                     const imageBlob = new Blob([unrar.decompress(file.name)]);
                     let qrLink = await decodeQrLink(imageBlob);
@@ -1002,10 +1022,17 @@
                     qrLinks.push(qrLink);
                 } catch (error) {
                     // 普通图片不是二维码时忽略
+                    if (error instanceof Error && error.message === QRCODE_LOAD_ERROR) {
+                        qrModuleError = error;
+                    }
                 }
             }
         }
-        return appendQrGroups(extractLinks(texts), qrLinks);
+        const groups = appendQrGroups(extractLinks(texts), qrLinks);
+        if (!groups.length && qrModuleError) {
+            throw qrModuleError;
+        }
+        return groups;
     }
 
     async function parseAttachment(blobData, fileName) {

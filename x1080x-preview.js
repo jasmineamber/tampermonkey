@@ -2,7 +2,7 @@
 // @name               x1080x-preview
 // @license MIT
 // @namespace    https://greasyfork.org/zh-CN/scripts/439204-x1080x-preview
-// @version            9.7
+// @version            9.8
 // @description    显示影片预览图和预览影片
 // @author             jasmine
 // @match               https://x999x.me/
@@ -30,14 +30,14 @@
 // @connect          www.mgstage.com
 // @connect          www.afesta.tv
 // @connect          www.bing.com
-// @require            https://lib.baomitu.com/jquery/3.5.1/jquery.min.js
-// @resource         fancybox_css https://lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.css
-// @require            https://lib.baomitu.com/fancybox/3.5.7/jquery.fancybox.min.js
-// @resource         videojs_css https://lib.baomitu.com/video.js/5.20.5/video-js.min.css
-// @require            https://lib.baomitu.com/video.js/5.20.5/video.min.js
-// @require            https://cdnjs.cloudflare.com/ajax/libs/videojs-hotkeys/0.2.27/videojs.hotkeys.min.js
-// @resource         videojs_resolution_switcher_css https://lib.baomitu.com/videojs-resolution-switcher/0.4.2/videojs-resolution-switcher.min.css
-// @require            https://lib.baomitu.com/videojs-resolution-switcher/0.4.2/videojs-resolution-switcher.min.js
+// @require            https://cdn.jsdelivr.net/npm/jquery@3.5.1/dist/jquery.min.js
+// @resource         fancybox_css https://cdn.jsdelivr.net/npm/@fancyapps/fancybox@3.5.7/dist/jquery.fancybox.min.css
+// @require            https://cdn.jsdelivr.net/npm/@fancyapps/fancybox@3.5.7/dist/jquery.fancybox.min.js
+// @resource         videojs_css https://cdn.jsdelivr.net/npm/video.js@5.20.5/dist/video-js.min.css
+// @require            https://cdn.jsdelivr.net/npm/video.js@5.20.5/dist/video.min.js
+// @require            https://cdn.jsdelivr.net/npm/videojs-hotkeys@0.2.27/videojs.hotkeys.min.js
+// @resource         videojs_resolution_switcher_css https://cdn.jsdelivr.net/npm/videojs-resolution-switcher@0.4.2/lib/videojs-resolution-switcher.min.css
+// @require            https://cdn.jsdelivr.net/npm/videojs-resolution-switcher@0.4.2/lib/videojs-resolution-switcher.min.js
 // @grant               GM_xmlhttpRequest
 // @grant               GM_notification
 // @grant               GM_registerMenuCommand
