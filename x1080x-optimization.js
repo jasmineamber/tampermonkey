@@ -1,10 +1,14 @@
 // ==UserScript==
 // @name               x1080x-optimization
-// @namespace          https://github.com/jasmineamber/tampermonkey
-// @version            1.0.7
+// @namespace          https://greasyfork.org/zh-CN/scripts/603096-x1080x-optimization
+// @version            1.0.9
 // @description        合并影片预览、附件地址提取和 115 离线下载的新版 x1080x 优化脚本
 // @author             jasmine
 // @license            MIT
+// @homepageURL        https://greasyfork.org/zh-CN/scripts/603096-x1080x-optimization
+// @supportURL         https://greasyfork.org/zh-CN/scripts/603096-x1080x-optimization/feedback
+// @updateURL          https://update.greasyfork.org/scripts/603096/x1080x-optimization.meta.js
+// @downloadURL        https://update.greasyfork.org/scripts/603096/x1080x-optimization.user.js
 // @icon               https://www.google.com/s2/favicons?domain=https://1080xin.vip
 // @match              *://x999x.me/*
 // @match              *://*.x999x.me/*
@@ -21,6 +25,7 @@
 // @require            https://cdn.jsdelivr.net/npm/video.js@5.20.5/dist/video.min.js
 // @require            https://cdn.jsdelivr.net/npm/videojs-hotkeys@0.2.27/videojs.hotkeys.min.js
 // @require            https://cdn.jsdelivr.net/npm/videojs-resolution-switcher@0.4.2/lib/videojs-resolution-switcher.min.js
+// @require            https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js
 // @resource           x1080x_videojs_css https://cdn.jsdelivr.net/npm/video.js@5.20.5/dist/video-js.min.css
 // @resource           x1080x_videojs_resolution_css https://cdn.jsdelivr.net/npm/videojs-resolution-switcher@0.4.2/lib/videojs-resolution-switcher.min.css
 // @grant              GM_xmlhttpRequest
@@ -1313,7 +1318,7 @@
                                 <div class="x1080x-settings-card">
                                     ${settingToggleMarkup('menu_offcial', '搜索官网', '从 DMM、SOD、FALENO 等官方站点匹配预览资源。与 JavDB、JavBus 互斥。')}
                                     ${settingToggleMarkup('menu_multi', '并发搜索', '同时查询多个可用来源，速度更快，但会发送更多跨站请求。')}
-                                    ${settingToggleMarkup('menu_JavDB', '搜索 JavDB', '启用 JavDB 作为预览来源；开启后将停用官网搜索，避免重复结果。')}
+                                    ${settingToggleMarkup('menu_JavDB', '搜索 JavDB', '启用 JavDB 作为预览来源；登录后才能获取预览视频；开启后将停用官网搜索，避免重复结果。')}
                                     ${settingToggleMarkup('menu_JavBus', '搜索 JavBus', '启用 JavBus 作为预览来源；开启后将停用官网搜索，避免重复结果。')}
                                 </div>
                             </div>
@@ -1868,8 +1873,26 @@
     let activeGallery = null;
     let previewStylesLoaded = false;
     let imageObjectUrls = [];
+    let activeJavdbHls = null;
+    let activeJavdbObjectUrl = "";
+
+    function disposeJavdbPreview() {
+        if (activeJavdbHls) {
+            try {
+                activeJavdbHls.destroy();
+            } catch (error) {
+                console.warn("x1080x-preview: failed to dispose JavDB HLS", error);
+            }
+            activeJavdbHls = null;
+        }
+        if (activeJavdbObjectUrl) {
+            URL.revokeObjectURL(activeJavdbObjectUrl);
+            activeJavdbObjectUrl = "";
+        }
+    }
 
     function disposeActivePreview() {
+        disposeJavdbPreview();
         if (activePlayer) {
             try {
                 activePlayer.dispose();
@@ -2400,29 +2423,71 @@
         let cookie = `over18=1`;
         let search_request = {url: `https://javdb.com/search?q=${vid}&f=all`, cookie: cookie}
         let search_res = await gmFetch(search_request).catch(err => {record_log(err); return;})
+        if (!search_res?.responseText) {
+            throw new Error('JavDB Search: 请求失败');
+        }
         let search_html = parseResponse(search_res.responseText)
-        let ele_detail = Array.from(search_html.querySelectorAll('.video-title strong')).find(el => el.textContent === vid)
+        const normalizeCode = value => String(value || '').replace(/\s+/g, '').toUpperCase();
+        let ele_detail = Array.from(search_html.querySelectorAll('.video-title strong')).find(
+            el => normalizeCode(el.textContent) === normalizeCode(vid)
+        )
         if (!ele_detail) {
             record_log(`JavDB Search: 未找到`);
             throw new Error('JavDB Search: 未找到');
         }
-        let detail_url = `https://javdb.com${ele_detail.closest("a").getAttribute("href")}`
+        let detail_url = new URL(ele_detail.closest("a").getAttribute("href"), "https://javdb.com").href
         let detail_request = {url: detail_url, cookie: cookie}
         let detail_res = await gmFetch(detail_request).catch(err => {record_log(err); return;})
+        if (!detail_res?.responseText) {
+            throw new Error('JavDB Search: 详情页请求失败');
+        }
         let detail_html = parseResponse(detail_res.responseText)
         // 预览图
-        let imgs = [...detail_html.querySelectorAll(".preview-images a[class=tile-item]")].map( item => item.getAttribute("href"))
+        let imgs = [...detail_html.querySelectorAll(".preview-images a.tile-item")]
+            .map(item => item.getAttribute("href"))
+            .filter(Boolean)
         // 预览视频
         let video = []
-        let ele_video = detail_html.querySelector(".preview-video-container")
-        if (ele_video) {
-            let video_src = ele_video.nextElementSibling.querySelector("source").getAttribute("src")
-            video.push({
-                src: video_src,
-                type: 'video/mp4',
-                label: `JavDB`,
-                res: `100`
-            })
+        let ele_video = detail_html.querySelector(
+            '.preview-video-container + video[data-movie-detail-target="previewVideo"][data-url]'
+        ) || detail_html.querySelector(
+            'video[data-movie-detail-target="previewVideo"][data-url]'
+        )
+        if (ele_video?.dataset.url) {
+            try {
+                const csrf_token = detail_html.querySelector('meta[name="csrf-token"]')?.content;
+                const preview_url = new URL(ele_video.dataset.url, detail_url).href;
+                const preview_res = await gmFetch({
+                    url: preview_url,
+                    cookie: cookie,
+                    headers: csrf_token ? {"X-CSRF-Token": csrf_token} : undefined
+                });
+                const preview_data = JSON.parse(preview_res.responseText);
+                if (!preview_data.url) {
+                    throw new Error('未返回播放地址');
+                }
+                const stream_url = new URL(preview_data.url, detail_url).href;
+                const playlist_res = await gmFetch({url: stream_url, cookie: cookie});
+                if (!playlist_res.responseText.trimStart().startsWith("#EXTM3U")) {
+                    throw new Error('播放列表格式无效');
+                }
+                disposeJavdbPreview();
+                activeJavdbObjectUrl = URL.createObjectURL(new Blob(
+                    [playlist_res.responseText],
+                    {type: "application/vnd.apple.mpegurl"}
+                ));
+                video.push({
+                    src: activeJavdbObjectUrl,
+                    type: "application/vnd.apple.mpegurl",
+                    label: "JavDB",
+                    res: "720",
+                    hls: true
+                })
+            } catch (error) {
+                record_log(`JavDB 预览视频不可用: ${error?.stack || error}`);
+            }
+        } else {
+            record_log(`JavDB 预览视频：未登录或当前影片没有可用预览`);
         }
         return {imgs: imgs, video: video, source: "javdb"}
     }
@@ -2491,23 +2556,44 @@
                 imgs.forEach(item => insertImages(item, gallery_div, video_type, source))
             }
             if (video.length !==0) {
-                play_box.setAttribute("style", "display:inline-block");
-                if (source === "sod") {
-                    if (getSetting("menu_jumpSOD")) {
-                        video = video.slice(0,1)
-                        outer_span.setAttribute("style", "display:block");
+                if (source === "javdb" && video[0]?.hls) {
+                    if (typeof Hls === "undefined" || !Hls.isSupported()) {
+                        record_log("JavDB 预览视频不可用：当前浏览器不支持 Hls.js");
                     } else {
-                        video = video.slice(1)
-                        player.updateSrc(video)
+                        play_box.setAttribute("style", "display:inline-block");
+                        player.ready(() => {
+                            const video_element = player
+                                .tech({IWillNotUseThisInPlugins: true})
+                                .el();
+                            activeJavdbHls = new Hls({enableWorker: false});
+                            activeJavdbHls.on(Hls.Events.ERROR, (event, data) => {
+                                if (data.fatal) {
+                                    record_log(`JavDB HLS error: ${data.type} / ${data.details}`);
+                                }
+                            });
+                            activeJavdbHls.loadSource(video[0].src);
+                            activeJavdbHls.attachMedia(video_element);
+                        });
                     }
                 } else {
-                    player.updateSrc(video)
+                    play_box.setAttribute("style", "display:inline-block");
+                    if (source === "sod") {
+                        if (getSetting("menu_jumpSOD")) {
+                            video = video.slice(0,1)
+                            outer_span.setAttribute("style", "display:block");
+                        } else {
+                            video = video.slice(1)
+                            player.updateSrc(video)
+                        }
+                    } else {
+                        player.updateSrc(video)
+                    }
                 }
 
                 // 点击弹出播放器
                 play_box.onclick = function (e) {
                     e.preventDefault();
-                    if (source === "sod" && getSetting("menu_jumpSOD")) {
+                    if (source === "sod" && getSetting("menu_jumpSOD") && !video[0]?.hls) {
                         GM_openInTab(video[0].src, {active : true})
                     } else {
                         video_player.setAttribute("style", "display:block");
