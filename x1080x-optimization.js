@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name               x1080x-optimization
 // @namespace          https://greasyfork.org/zh-CN/scripts/603096-x1080x-optimization
-// @version            1.0.9
+// @version            1.0.10
 // @description        合并影片预览、附件地址提取和 115 离线下载的新版 x1080x 优化脚本
 // @author             jasmine
 // @license            MIT
@@ -1924,7 +1924,10 @@
                 return false;
             }
         });
-        const numberMatch = subject.match(/\b[A-Z0-9]+-\d{2,}\b/i);
+        const titleElement = firstPost.querySelector("h1") || document.querySelector("#main-content h1");
+        const titleForNumber = titleElement?.cloneNode(true);
+        titleForNumber?.querySelectorAll(".topic-tags").forEach(element => element.remove());
+        const numberMatch = (titleForNumber?.textContent || subject).match(/\b[A-Z0-9]+-\d{2,}\b/i);
         if (!coverImage || !numberMatch) {
             return null;
         }
