@@ -299,6 +299,7 @@
         const semantic = link.closest('article, li, [role="article"], [data-resource-id]');
         if (
             semantic
+            && !semantic.matches('.is-sticky')
             && containsOnlyResource(semantic, resourceId)
             && hasCardCover(semantic)
             && hasCardTitle(semantic)
@@ -318,7 +319,7 @@
             if (!containsOnlyResource(node, resourceId)) {
                 break;
             }
-            if (getComputedStyle(node).display === 'contents') {
+            if (node.matches('.is-sticky') || getComputedStyle(node).display === 'contents') {
                 node = node.parentElement;
                 depth++;
                 continue;
@@ -350,7 +351,8 @@
 
     function firstPageResourceId(documentRoot) {
         const root = documentRoot.querySelector('#main-content') || documentRoot;
-        return getResourceLinks(root)[0]?.resourceId || '';
+        return getResourceLinks(root)
+            .find((item) => !item.link.closest('.is-sticky'))?.resourceId || '';
     }
 
     function advanceViewedRecord(boardId, resourceId) {
