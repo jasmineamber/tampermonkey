@@ -3878,7 +3878,7 @@
         return copied;
     }
 
-    async function runExtraction(state) {
+    async function runExtraction(state, {silent = false} = {}) {
         if (state.busy) {
             return state.groups;
         }
@@ -3928,7 +3928,9 @@
             state.stageMessage = message;
             console.error('[x1080x-extract] extraction failed', error);
             showOutputMessage(state, message, true);
-            alert(message);
+            if (!silent) {
+                alert(message);
+            }
             return [];
         } finally {
             state.busy = false;
@@ -4360,6 +4362,22 @@
         }
     `);
 
+    function isElementInView(el) {
+        if (!el || !el.isConnected) {
+            return false;
+        }
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) {
+            return false;
+        }
+        return (
+            rect.top >= 0
+            && rect.left >= 0
+            && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight)
+            && rect.right <= (window.innerWidth || document.documentElement.clientWidth)
+        );
+    }
+
     hotkeys('alt+1,alt+2,alt+3,alt+4', async function (event, handler) {
         event.preventDefault();
         if (isSettingsOpen()) {
@@ -4367,11 +4385,25 @@
         }
         const state = activeState;
         if (!state) {
+            showOfflineToast('提取链接', '当前页面没有可提取的附件。', 'warning');
             return;
         }
         let rows = state.output.querySelectorAll('.link_copy');
         if (!rows.length) {
-            await runExtraction(state);
+            const buttonVisible = isElementInView(state.button);
+            if (!buttonVisible) {
+                showOfflineToast('提取链接', '正在提取，请稍候…', 'success');
+            }
+            await runExtraction(state, {silent: !buttonVisible});
+            if (state.key !== activeState?.key) {
+                return;
+            }
+            if (state.stage === 'error') {
+                if (!buttonVisible) {
+                    showOfflineToast('提取链接失败', state.stageMessage || '提取失败，请重试。', 'error');
+                }
+                return;
+            }
             rows = state.output.querySelectorAll('.link_copy');
         }
         if (!rows.length) {
