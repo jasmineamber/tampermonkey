@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name               x1080x-optimization
 // @namespace          https://greasyfork.org/zh-CN/scripts/603096-x1080x-optimization
-// @version            1.0.11
+// @version            1.0.12
 // @description        合并影片预览、附件地址提取和 115 离线下载的新版 x1080x 优化脚本
 // @author             jasmine
 // @license            MIT
@@ -1801,6 +1801,7 @@
         const a = document.createElement("a");
         const img = document.createElement("img");
         a.href = src;
+        a.dataset.src = src;
         a.setAttribute("data-fancybox", "gallery");
         a.setAttribute("class", "x1080x-ga-box");
         img.setAttribute("class", "x1080x-auto-img");
