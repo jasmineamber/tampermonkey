@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         PokeCatch 克制查询
 // @namespace    https://pokecatch-online.app/
-// @version      1.0.2
+// @version      1.0.3
 // @description  搜索宝可梦中文名，查看哪些宝可梦能克制它，并可将电脑中的宝可梦加入当前队伍
 // @license      MIT
 // @match        https://pokecatch-online.app/*
 // @match        https://www.pokecatch-online.app/*
 // @noframes
 // @run-at       document-idle
+// @downloadURL  https://raw.githubusercontent.com/jasmineamber/tampermonkey/main/pokecatch-type-counters.js
+// @updateURL    https://raw.githubusercontent.com/jasmineamber/tampermonkey/main/pokecatch-type-counters.js
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
