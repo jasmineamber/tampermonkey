@@ -970,8 +970,12 @@
   const pickHead = () => document.querySelector('#evt-pick-head');
   /** Card size on the game's own breakpoints: it goes compact under 640px. */
   const cardSize = () => matchMedia('(max-width: 640px)').matches ? 52 : 72;
-  /** The "CONTINUE" button of the battle screen, in whichever language pack is active. */
-  const findContinueBtn = () => [...document.querySelectorAll('button')].find(b => /^(CONTINUE|继续|Continue)$/i.test(b.textContent.trim()));
+  /** The visible "CONTINUE" button of the battle/result UI, in whichever language pack is active.
+   * Hidden screens keep their own buttons in the DOM: the rendered map's current-chapter `.mp-go`
+   * row button reads "继续"/"Continuer" and used to trap gotoMapScreen before it could click the map nav. */
+  const isContinueBtn = b => /^(CONTINUE|继续|Continue|Continuer)$/i.test((b.textContent || '').trim())
+    && b.getClientRects().length > 0 && !b.closest('#screen-map');
+  const findContinueBtn = () => [...document.querySelectorAll('button')].find(isContinueBtn);
   // the game's team-picker header names the boss after "vs" / "contre" / "对" (the "vs." abbreviation appears too)
   const PICKER_VS_RE = /(?:\b(?:vs\.?|contre)|对)\s+(.+)$/i;
 
@@ -12715,6 +12719,27 @@
         }
         check('the loop runners build and share one loop base', runSteps.length > 0 && runSteps.every(s => s[1]),
           runSteps.filter(s => !s[1]).map(s => s[0]).join(' / ') || '三猎手可构造，循环记账集中在同一基类');
+      }
+
+      // hidden screens keep their buttons in the DOM: the rendered map's current-chapter "继续" row is
+      // not the battle-result Continue button, and hidden/detached buttons are not clickable UI either
+      {
+        const host = document.createElement('div');
+        host.innerHTML = '<section id="screen-map"><button class="mp-go">继续</button></section>'
+          + '<div class="vis"><button>继续</button><button>Continue</button><button>CONTINUE</button><button>Continuer</button></div>'
+          + '<div style="display:none"><button>继续</button></div>';
+        host.style.cssText = 'position:fixed;left:-9999px;top:0';
+        document.body.appendChild(host);
+        try {
+          const mapBtn = host.querySelector('#screen-map button');
+          const hidden = host.querySelector('div[style*="none"] button');
+          const visible = [...host.querySelectorAll('.vis button')];
+          const detached = Object.assign(document.createElement('button'), { textContent: '继续' });
+          check('findContinueBtn skips map rows and hidden buttons, keeps visible Continue labels',
+            !isContinueBtn(mapBtn) && !isContinueBtn(hidden) && !isContinueBtn(detached)
+            && visible.every(isContinueBtn),
+            { map: isContinueBtn(mapBtn), hidden: isContinueBtn(hidden), visible: visible.map(isContinueBtn) });
+        } finally { host.remove(); }
       }
 
       // window semantics: wild sources OR their conds, seasons overwrite them, statics still AND
