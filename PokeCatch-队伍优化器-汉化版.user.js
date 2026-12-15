@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Poke'Catch 队伍优化器（汉化版）
 // @name:en         Poke'Catch Team Optimizer (Chinese Edition)
-// @namespace    pokecatch-helper-zh
+// @namespace    pokecatch-helper-dexter
 // @version      1.20.8-zh.1
 // @description  汉化版：读取当前章节事件，从电脑中组建 6 只最优队伍（进攻预设），优化神兽、精英、地下与团体战队伍，准备分段模板队伍，并在进度界面提供仪表盘。界面与宝可梦/招式/道具名称均为中文，功能与原版一致。
 // @description:en  Simplified-Chinese edition of Poke'Catch Team Optimizer: builds the best 6-Pokémon team for each chapter, optimises legendary / elite / underground / raid teams, simulates win rates with a reproducible battle sequence, and adds dashboard, expedition, Mega Stone, trading and berry cards. The interface is Chinese only, but the script is plain unminified JavaScript with a built-in self-test, so you can download it and have an AI adapt the wording to your own language.
@@ -10,7 +10,7 @@
 // @match        https://pokecatch-online.netlify.app/*
 // @match        https://pokecatch-online.pages.dev/*
 // @match        https://pokecatch-online.app/*
-// 不写 @updateURL/@downloadURL：避免自动更新覆盖汉化版；升级由维护者手动替换脚本本体。
+// 自动更新与下载均使用 GitHub main 分支中的汉化版脚本。
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
@@ -18,8 +18,8 @@
 // @connect      pokeapi.co
 // @connect      pokecatch-online.pages.dev
 // @run-at       document-idle
-// @downloadURL https://update.greasyfork.org/scripts/609743/Poke%27Catch%20%E9%98%9F%E4%BC%8D%E4%BC%98%E5%8C%96%E5%99%A8%EF%BC%88%E6%B1%89%E5%8C%96%E7%89%88%EF%BC%89.user.js
-// @updateURL https://update.greasyfork.org/scripts/609743/Poke%27Catch%20%E9%98%9F%E4%BC%8D%E4%BC%98%E5%8C%96%E5%99%A8%EF%BC%88%E6%B1%89%E5%8C%96%E7%89%88%EF%BC%89.meta.js
+// @downloadURL https://raw.githubusercontent.com/jasmineamber/tampermonkey/main/PokeCatch-%E9%98%9F%E4%BC%8D%E4%BC%98%E5%8C%96%E5%99%A8-%E6%B1%89%E5%8C%96%E7%89%88.user.js
+// @updateURL https://raw.githubusercontent.com/jasmineamber/tampermonkey/main/PokeCatch-%E9%98%9F%E4%BC%8D%E4%BC%98%E5%8C%96%E5%99%A8-%E6%B1%89%E5%8C%96%E7%89%88.user.js
 // ==/UserScript==
 
 // ====ZH-MAINTENANCE-BEGIN====
@@ -33,11 +33,11 @@
 //
 // [元数据与交付]
 //   @name 固定 Poke'Catch 队伍优化器（汉化版），不内嵌版本号（名称稳定才能让安装页一路覆盖更新）；版本只看 @version = <功能版本>-zh.N。
-//   @namespace pokecatch-helper-zh；@author GrumpyOwl（汉化：mblicx)；@license MIT；@description 保持现有文案；
+//   @namespace pokecatch-helper-dexter；@author GrumpyOwl（汉化：mblicx)；@license MIT；@description 保持现有文案；
 //   另配两行英文元数据供英文展示页使用：@name:en 与中文 @name 严格对应（同一名称的英文写法，不带版本号）；
 //     @description:en 不必逐句对译中文行，贴合脚本实际能力即可（含「界面只有中文」与「脚本未混淆、可下载后自行让 AI 协助本地化」两条），
 //     单行不换行、不带版本号；两行由本工具 replace 或 insert 自动同步，改文案只需改本文件里的 EN_NAME / EN_DESC。
-//   无 @updateURL/@downloadURL（避免自动更新覆盖汉化版）。重嵌工具自动同步 @name/@version/namespace/author/license 与内部 VERSION。
+//   @updateURL/@downloadURL 均指向 GitHub main 分支中的本汉化脚本。重嵌工具自动同步 @name/@version/namespace/author/license 与内部 VERSION。
 //   注意 Tampermonkey 的 GM 存储按 namespace+name 作用域：改名或改 namespace 会让玩家已有选项回默认，属一次性影响，需对外提示。
 //   交付形态：只交付 .user.js 本体；对外文档（上架说明、更新日志）一律玩家视角，不写内部标识与验证过程。
 //
@@ -341,11 +341,11 @@
 //|   "//",
 //|   "// [元数据与交付]",
 //|   "//   @name 固定 Poke'Catch 队伍优化器（汉化版），不内嵌版本号（名称稳定才能让安装页一路覆盖更新）；版本只看 @version = <功能版本>-zh.N。",
-//|   "//   @namespace pokecatch-helper-zh；@author GrumpyOwl（汉化：mblicx)；@license MIT；@description 保持现有文案；",
+//|   "//   @namespace pokecatch-helper-dexter；@author GrumpyOwl（汉化：mblicx)；@license MIT；@description 保持现有文案；",
 //|   "//   另配两行英文元数据供英文展示页使用：@name:en 与中文 @name 严格对应（同一名称的英文写法，不带版本号）；",
 //|   "//     @description:en 不必逐句对译中文行，贴合脚本实际能力即可（含「界面只有中文」与「脚本未混淆、可下载后自行让 AI 协助本地化」两条），",
 //|   "//     单行不换行、不带版本号；两行由本工具 replace 或 insert 自动同步，改文案只需改本文件里的 EN_NAME / EN_DESC。",
-//|   "//   无 @updateURL/@downloadURL（避免自动更新覆盖汉化版）。重嵌工具自动同步 @name/@version/namespace/author/license 与内部 VERSION。",
+//|   "//   @updateURL/@downloadURL 均指向 GitHub main 分支中的本汉化脚本。重嵌工具自动同步 @name/@version/namespace/author/license 与内部 VERSION。",
 //|   "//   注意 Tampermonkey 的 GM 存储按 namespace+name 作用域：改名或改 namespace 会让玩家已有选项回默认，属一次性影响，需对外提示。",
 //|   "//   交付形态：只交付 .user.js 本体；对外文档（上架说明、更新日志）一律玩家视角，不写内部标识与验证过程。",
 //|   "//",
@@ -645,7 +645,7 @@
 //| zh = zh.replace(/^  const VERSION = '[^']+';$/m, "  const VERSION = '" + version + "';");
 //| // 元数据规范（固定口径）：@name 不带版本号，namespace/author/license 保持不变
 //| zh = zh.replace(/^\/\/ @name\s+.*$/m, "// @name         Poke'Catch 队伍优化器（汉化版）");
-//| zh = zh.replace(/^\/\/ @namespace\s+\S+$/m, '// @namespace    pokecatch-helper-zh');
+//| zh = zh.replace(/^\/\/ @namespace\s+\S+$/m, '// @namespace    pokecatch-helper-dexter');
 //| zh = zh.replace(/^\/\/ @author\s+.*$/m, '// @author       GrumpyOwl（汉化：mblicx)');
 //| if (/^\/\/ @license\s+.*$/m.test(zh)) zh = zh.replace(/^\/\/ @license\s+.*$/m, '// @license      MIT');
 //| else zh = zh.replace(/^(\/\/ @author\s+.*)$/m, '$1\n// @license      MIT');
