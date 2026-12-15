@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PokeCatch 克制查询
 // @namespace    https://pokecatch-online.app/
-// @version      1.0.1
-// @description  搜索宝可梦中文名，查看队伍、电脑和培育屋中哪些宝可梦能克制它
+// @version      1.0.2
+// @description  搜索宝可梦中文名，查看哪些宝可梦能克制它，并可将电脑中的宝可梦加入当前队伍
 // @license      MIT
 // @match        https://pokecatch-online.app/*
 // @match        https://www.pokecatch-online.app/*
@@ -52,6 +52,7 @@
     collapsed: { team: false, pc: true, pension: true },
     lastTarget: null,
     inputTimer: 0,
+    addingUid: null,
   };
 
   function h(tag, className, text) {
@@ -134,6 +135,10 @@
 .pcq-group.closed .pcq-chev{transform:rotate(-90deg)}
 .pcq-group-body[hidden]{display:none}
 .pcq-card{display:grid;grid-template-columns:42px 1fr;gap:8px;padding:8px;margin-bottom:7px;border-radius:12px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.07)}
+.pcq-card.addable{cursor:pointer;transition:background .15s,border-color .15s}
+.pcq-card.addable:hover{background:rgba(122,162,255,.11);border-color:rgba(122,162,255,.36)}
+.pcq-card.addable:focus-visible{outline:2px solid #7aa2ff;outline-offset:1px}
+.pcq-card.addable.busy{opacity:.58;cursor:wait}
 .pcq-sprite{width:42px;height:42px;object-fit:contain;image-rendering:pixelated}
 .pcq-main{min-width:0}
 .pcq-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -154,9 +159,15 @@
 .pcq-def{margin-top:2px;font-size:11px;color:#9aa3b7}
 .pcq-def.good{color:#7ee787}
 .pcq-def.bad{color:#ff9b9b}
+.pcq-add-hint{margin-top:3px;font-size:10px;font-weight:700;color:#7ee787}
+.pcq-card.addable.busy .pcq-add-hint{color:#aab2c5}
 .pcq-excluded{padding:8px 12px 2px;font-size:11px;color:#8d96aa}
 .pcq-empty{padding:16px 8px;color:#aab2c5;text-align:center;font-size:12px;line-height:1.6}
 .pcq-subhead{margin:10px 2px 6px;color:#cfd6e6;font-size:11px;font-weight:800}
+.pcq-status{margin:0 12px 8px;padding:7px 9px;border-radius:8px;background:rgba(122,162,255,.12);color:#a9c2ff;font-size:11px;line-height:1.4}
+#pcq-status[hidden]{display:none}
+#pcq-status.success{background:rgba(126,231,135,.12);color:#7ee787}
+#pcq-status.error{background:rgba(255,123,114,.12);color:#ff9b9b}
 .pcq-foot{padding:8px 12px;border-top:1px solid rgba(255,255,255,.08);color:#8d96ab;font-size:10px;text-align:center}
 `;
     if (typeof GM_addStyle === 'function') GM_addStyle(css);
@@ -213,12 +224,18 @@
     const results = h('div', '');
     results.id = 'pcq-results';
 
-    const foot = h('div', 'pcq-foot', '数据来自游戏内置图鉴 · 只读，不改存档');
-    panel.append(head, searchWrap, target, results, foot);
+    const status = h('div', 'pcq-status');
+    status.id = 'pcq-status';
+    status.hidden = true;
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+
+    const foot = h('div', 'pcq-foot', '数据来自游戏内置图鉴 · 点击电脑宝可梦可通过游戏加入当前队伍');
+    panel.append(head, searchWrap, target, results, status, foot);
     root.append(toggle, panel);
     document.body.appendChild(root);
 
-    ui = { root, toggle, panel, close, search, suggest, target, results };
+    ui = { root, toggle, panel, close, searchWrap, search, suggest, target, results, status };
 
     toggle.addEventListener('click', () => {
       if (state.open) closePanel();
@@ -322,8 +339,8 @@
 
   function onDocPointerDown(event) {
     if (!state.open || !ui) return;
-    if (ui.root.contains(event.target)) return;
-    closePanel();
+    if (ui.searchWrap.contains(event.target)) return;
+    hideSuggest();
   }
 
   function openPanel() {
@@ -344,6 +361,7 @@
     ui.panel.hidden = true;
     ui.toggle.setAttribute('aria-expanded', 'false');
     hideSuggest();
+    setStatus('');
   }
 
   function hideSuggest() {
@@ -356,6 +374,18 @@
     if (!ui) return;
     ui.target.hidden = true;
     ui.results.replaceChildren();
+  }
+
+  function setStatus(text, kind) {
+    if (!ui) return;
+    ui.status.textContent = text || '';
+    ui.status.className = 'pcq-status' + (kind ? ' ' + kind : '');
+    ui.status.hidden = !text;
+  }
+
+  function refreshCurrentQuery() {
+    if (!ui || !state.targetSp) return Promise.resolve();
+    return runQuery(state.targetSp);
   }
 
   function searchSpecies(query) {
@@ -707,9 +737,274 @@
     moveLine.append(typeChip(move.type), h('span', 'pcq-power', '威力 ' + move.power));
     const defLine = h('div', 'pcq-def' + (row.incoming <= 0.5 ? ' good' : row.incoming >= 2 ? ' bad' : ''), '对手本系 ' + formatMult(row.incoming));
     main.append(line, types, moveLine, defLine);
+    if (row.group === 'pc') {
+      const busy = state.addingUid === mon.uid;
+      const disabled = !!state.addingUid && !busy;
+      card.classList.add('addable');
+      if (busy) card.classList.add('busy');
+      card.tabIndex = disabled ? -1 : 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', (busy ? '正在加入队伍：' : '加入队伍：') + sp[3]);
+      if (busy) card.setAttribute('aria-busy', 'true');
+      if (disabled) card.setAttribute('aria-disabled', 'true');
+      main.append(h('div', 'pcq-add-hint', busy ? '正在加入队伍…' : '点击加入队伍'));
+      if (!disabled) {
+        const activate = () => {
+          if (state.addingUid) return;
+          addToTeam(mon.uid);
+        };
+        card.addEventListener('click', activate);
+        card.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          activate();
+        });
+      }
+    }
     card.append(img, main);
-    if (weak) card.title = '对目标没有 2 倍以上伤害，仅作为备选';
+    if (weak) card.title = '对目标没有 2 倍以上伤害，仅作为备选' + (row.group === 'pc' ? '；点击可加入队伍' : '');
+    else if (row.group === 'pc') card.title = '点击加入当前队伍';
     return card;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  async function waitFor(check, timeout, step) {
+    const deadline = Date.now() + (timeout || 2000);
+    for (;;) {
+      const value = check();
+      if (value) return value;
+      if (Date.now() >= deadline) return null;
+      await sleep(step || 50);
+    }
+  }
+
+  function findContinueButton() {
+    return Array.from(document.querySelectorAll('button')).find((button) => {
+      const text = (button.textContent || '').trim();
+      if (!/^(CONTINUE|继续|Continue|Continuer)$/i.test(text)) return false;
+      if (button.closest('#screen-map')) return false;
+      return button.getClientRects().length > 0;
+    }) || null;
+  }
+
+  function teamScreenReady() {
+    return !!document.querySelector('#screen-team.active')
+      && document.querySelectorAll('#team-slots .slot').length > 0;
+  }
+
+  async function ensureTeamScreen() {
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const save = readSave();
+      if (save && save.adv && save.adv.battle) return false;
+      if (teamScreenReady()) return true;
+      const cont = findContinueButton();
+      if (cont) {
+        cont.click();
+        await sleep(350);
+        continue;
+      }
+      const nav = document.querySelector('.side-nav [data-screen="team"], #side [data-screen="team"]');
+      if (nav) {
+        nav.click();
+        await sleep(450);
+      } else {
+        await sleep(200);
+      }
+    }
+    return teamScreenReady();
+  }
+
+  function teamContainer() {
+    const mini = document.querySelector('#team-mini');
+    return mini && mini.classList.contains('show') ? mini : document.querySelector('#team-slots');
+  }
+
+  function teamSlots() {
+    const container = teamContainer();
+    return container ? Array.from(container.children).filter((node) => node.classList.contains('slot')) : [];
+  }
+
+  function firstEmptyTeamSlot() {
+    return teamSlots().find((slot) => !slot.classList.contains('filled') && !slot.dataset.uid) || null;
+  }
+
+  function pcCellFor(uid) {
+    return Array.from(document.querySelectorAll('#pc-grid .pc-cell')).find((cell) => cell.dataset.uid === uid) || null;
+  }
+
+  function setInputValue(input, value) {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  async function clearPcSearch() {
+    const input = document.querySelector('#pc-search');
+    if (!input || !input.value) return;
+    setInputValue(input, '');
+    await sleep(300);
+  }
+
+  async function clearPcFilters() {
+    let last = -1;
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      const active = document.querySelector('#pc-active');
+      if (!active) break;
+      const all = active.querySelector('[data-clear="all"]');
+      if (all) {
+        all.click();
+        await sleep(150);
+        break;
+      }
+      const pills = active.querySelectorAll('[data-clear]');
+      if (!pills.length || pills.length === last) break;
+      last = pills.length;
+      pills[0].click();
+      await sleep(150);
+    }
+    await clearPcSearch();
+  }
+
+  async function findPcCell(uid, save) {
+    let cell = pcCellFor(uid);
+    if (cell) return cell;
+    const mon = (save.mons || []).find((item) => item && item.uid === uid);
+    const input = document.querySelector('#pc-search');
+    if (!mon || !input) return null;
+    setInputValue(input, String(mon.id));
+    cell = await waitFor(() => pcCellFor(uid), 2500, 50);
+    return cell;
+  }
+
+  function isVisibleInViewport(node) {
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0
+      && rect.bottom > 0 && rect.top < window.innerHeight
+      && rect.right > 0 && rect.left < window.innerWidth;
+  }
+
+  async function getDropSlot() {
+    let slot = firstEmptyTeamSlot();
+    if (slot && isVisibleInViewport(slot)) return slot;
+    window.scrollTo(0, 0);
+    await sleep(250);
+    slot = firstEmptyTeamSlot();
+    if (slot && isVisibleInViewport(slot)) return slot;
+    if (slot) {
+      slot.scrollIntoView({ block: 'center', inline: 'nearest' });
+      await sleep(250);
+    }
+    return firstEmptyTeamSlot();
+  }
+
+  function dragPcToTeamSlot(cell, slot) {
+    const cellRect = cell.getBoundingClientRect();
+    const slotRect = slot.getBoundingClientRect();
+    const startX = cellRect.left + cellRect.width / 2;
+    const startY = cellRect.top + cellRect.height / 2;
+    const targetX = slotRect.left + slotRect.width / 2;
+    const targetY = slotRect.top + slotRect.height / 2;
+    const fire = (type, x, y, target) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX: x,
+      clientY: y,
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: type === 'pointerup' ? 0 : 1,
+      isPrimary: true,
+    }));
+    fire('pointerdown', startX, startY, cell);
+    fire('pointermove', startX + 24, startY + 12, cell);
+    fire('pointermove', targetX, targetY, document.body);
+    fire('pointerup', targetX, targetY, document.body);
+  }
+
+  async function addToTeam(uid) {
+    if (!ui || state.addingUid) return;
+    const initial = readSave();
+    if (!initial) {
+      setStatus('未找到本地存档，请先进入游戏并保存一次', 'error');
+      return;
+    }
+    if (!(initial.mons || []).some((mon) => mon && mon.uid === uid)) {
+      setStatus('这只宝可梦已不在电脑中，已刷新列表', 'error');
+      await refreshCurrentQuery();
+      return;
+    }
+    if ((initial.team || []).includes(uid)) {
+      setStatus('这只宝可梦已经在队伍中', 'info');
+      await refreshCurrentQuery();
+      return;
+    }
+
+    state.addingUid = uid;
+    setStatus('正在打开队伍界面…', 'info');
+    await refreshCurrentQuery();
+    try {
+      if (!(await ensureTeamScreen())) {
+        const current = readSave();
+        setStatus(current && current.adv && current.adv.battle
+          ? '当前正在战斗，无法切换队伍界面'
+          : '无法打开队伍界面，请手动切换到“队伍/电脑”后重试', 'error');
+        return;
+      }
+
+      const slots = teamSlots();
+      if (!slots.length) {
+        setStatus('未找到队伍槽位', 'error');
+        return;
+      }
+      let save = readSave();
+      if (!save) {
+        setStatus('未找到本地存档，请先进入游戏并保存一次', 'error');
+        return;
+      }
+      if ((save.team || []).includes(uid)) {
+        setStatus('这只宝可梦已经在队伍中', 'info');
+        return;
+      }
+      const beforeTeam = [...(save.team || [])];
+      if (beforeTeam.length >= slots.length) {
+        setStatus('队伍已满（' + beforeTeam.length + '/' + slots.length + '），未替换任何宝可梦', 'error');
+        return;
+      }
+
+      await clearPcFilters();
+      let placed = false;
+      for (let attempt = 0; attempt < 2 && !placed; attempt += 1) {
+        save = readSave();
+        if (!save) break;
+        if ((save.team || []).includes(uid)) {
+          placed = true;
+          break;
+        }
+        const cell = await findPcCell(uid, save);
+        if (!cell) break;
+        const slot = await getDropSlot();
+        if (!slot) break;
+        dragPcToTeamSlot(cell, slot);
+        placed = !!await waitFor(() => (readSave()?.team || []).includes(uid), 1800, 50);
+        await clearPcSearch();
+      }
+      await clearPcSearch();
+
+      if (placed) {
+        const afterTeam = readSave()?.team || [];
+        const removed = beforeTeam.filter((id) => !afterTeam.includes(id));
+        setStatus(removed.length ? '已加入队伍（游戏已按规则调整队员）' : '已加入队伍', 'success');
+      } else {
+        setStatus('加入失败：可能受当前地区或队伍规则限制，请查看游戏内提示', 'error');
+      }
+    } catch (error) {
+      setStatus('加入失败：' + (error && error.message ? error.message : '未知错误'), 'error');
+    } finally {
+      state.addingUid = null;
+      await refreshCurrentQuery();
+    }
   }
 
   function findAppUrl() {
